@@ -28,17 +28,17 @@ const LINUX_PORTAL_SESSION_TOKENS: Record<BuildChannel, string> = {
 	development: 'fluxer_development_global_shortcuts',
 };
 const WINDOWS_VELOPACK_IDS: Record<BuildChannel, string> = {
-	stable: 'fluxer_desktop_thize',
+	stable: 'fluxer_desktop',
 	canary: 'fluxer_desktop_canary',
 	development: 'fluxer_desktop_development',
 };
 const WINDOWS_APP_USER_MODEL_IDS: Record<BuildChannel, string> = {
-	stable: 'Fluxer.Fluxer.Thize',
+	stable: 'Fluxer.Fluxer',
 	canary: 'Fluxer.Fluxer.Canary',
 	development: 'Fluxer.Fluxer.Development',
 };
 const WINDOWS_TOAST_ACTIVATOR_CLSIDS: Record<BuildChannel, string> = {
-	stable: '{566022E9-9C9D-438E-9826-CEBA9EC700A7}',
+	stable: '{48EEF21B-F3AE-431E-8CF2-386FFB2143F2}',
 	canary: '{9CEDB5C0-3552-43B0-A279-2232E0CDF74C}',
 	development: '{B277AB5D-371C-4098-A76D-1DAE00AC0863}',
 };
