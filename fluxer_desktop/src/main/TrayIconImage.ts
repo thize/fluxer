@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {LinuxDesktopKind, MonochromeTrayIconTone} from '@electron/common/Types';
+import {
+	renderTrayVoiceBitmap,
+	type TrayVoiceGlyphTone,
+	type TrayVoiceIndicator,
+} from '@electron/main/TrayVoiceIndicator';
 import {type NativeImage, nativeImage} from 'electron';
 
 export type TrayIconAppearance = 'colored' | 'template' | 'white' | 'black';
@@ -27,6 +32,28 @@ const GLYPH_BGR: Readonly<Record<'white' | 'black', Bgr>> = {
 	white: [0xff, 0xff, 0xff],
 	black: [0x1c, 0x1c, 0x1c],
 };
+
+export interface TrayIconRepresentation {
+	scaleFactor: number;
+	size: number;
+}
+
+export function createTrayVoiceIcon(
+	indicator: TrayVoiceIndicator,
+	tone: TrayVoiceGlyphTone,
+	representations: ReadonlyArray<TrayIconRepresentation>,
+): NativeImage {
+	const image = nativeImage.createEmpty();
+	for (const {scaleFactor, size} of representations) {
+		image.addRepresentation({
+			scaleFactor,
+			width: size,
+			height: size,
+			buffer: renderTrayVoiceBitmap(indicator, tone, size),
+		});
+	}
+	return image;
+}
 
 export function trayIconFollowsSystemTheme(platform: NodeJS.Platform, linuxDesktop: LinuxDesktopKind): boolean {
 	return platform === 'win32' || (platform === 'linux' && linuxDesktop === 'kde');

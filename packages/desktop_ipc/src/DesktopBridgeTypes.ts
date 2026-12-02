@@ -319,6 +319,12 @@ export interface TrayRuntimeStatePayload {
 	voiceChannelLabel: string | null;
 	selfMute: boolean;
 	selfDeaf: boolean;
+	/** Mic muted for any reason: self, server, or missing voice permission. */
+	voiceMuted: boolean;
+	/** Sound muted for any reason: self or server. */
+	voiceDeafened: boolean;
+	/** The local user is transmitting voice right now. */
+	voiceSpeaking: boolean;
 	presenceStatus: TrayPresenceStatus | null;
 	buildInfo: string | null;
 	hidePersonalInformation: boolean;

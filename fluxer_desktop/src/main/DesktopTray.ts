@@ -29,9 +29,21 @@ import {readKdePanelDark, readKdePanelDarkSync, watchKdePanelTheme} from '@elect
 import {relaunchStableLaunchPath} from '@electron/main/LinuxLaunchPath';
 import {getLinuxDesktop} from '@electron/main/LinuxSession';
 import {onLocaleChange, t} from '@electron/main/MainI18n';
-import {renderTrayIcon, resolveTrayIconAppearance, trayIconFollowsSystemTheme} from '@electron/main/TrayIconImage';
+import {
+	createTrayVoiceIcon,
+	renderTrayIcon,
+	resolveTrayIconAppearance,
+	type TrayIconAppearance,
+	type TrayIconRepresentation,
+	trayIconFollowsSystemTheme,
+} from '@electron/main/TrayIconImage';
+import {
+	resolveTrayVoiceGlyphTone,
+	resolveTrayVoiceIndicator,
+	type TrayVoiceIndicator,
+} from '@electron/main/TrayVoiceIndicator';
 import {describeUnreadBadge} from '@electron/main/UnreadBadge';
-import {app, type BrowserWindow, clipboard, Menu, nativeImage, nativeTheme, Tray} from 'electron';
+import {app, type BrowserWindow, clipboard, Menu, nativeImage, nativeTheme, screen, Tray} from 'electron';
 
 const logger = createChildLogger('DesktopTray');
 const ICON_DIR_NAMES: Record<BuildChannel, string> = {
@@ -76,6 +88,19 @@ const MAX_PENDING_TRAY_ACTIONS = 16;
 const ACCOUNT_MENU_REFRESH_INTERVAL_MS = 1000;
 const LINUX_TRAY_MENU_ACTION_DELAY_MS = 25;
 const TRAY_FORCED_EXIT_DELAY_MS = 5000;
+const TRAY_ICON_STATE_KEYS = new Set<keyof TrayRuntimeStatePayload>([
+	'voiceConnected',
+	'selfMute',
+	'selfDeaf',
+	'voiceMuted',
+	'voiceDeafened',
+	'voiceSpeaking',
+]);
+const TRAY_ICON_ONLY_STATE_KEYS = new Set<keyof TrayRuntimeStatePayload>([
+	'voiceMuted',
+	'voiceDeafened',
+	'voiceSpeaking',
+]);
 
 type TrayPresenceStatus = SharedTrayPresenceStatus;
 
@@ -84,6 +109,9 @@ const trayState: TrayRuntimeStatePayload = {
 	voiceChannelLabel: null,
 	selfMute: false,
 	selfDeaf: false,
+	voiceMuted: false,
+	voiceDeafened: false,
+	voiceSpeaking: false,
 	presenceStatus: null,
 	buildInfo: null,
 	hidePersonalInformation: false,
@@ -107,11 +135,12 @@ export function updateTrayRuntimeState(update: Partial<TrayRuntimeStatePayload>,
 	const privacyChanged =
 		typeof update.hidePersonalInformation === 'boolean' &&
 		update.hidePersonalInformation !== trayState.hidePersonalInformation;
-	const changed = (Object.keys(update) as Array<keyof TrayRuntimeStatePayload>).some(
+	const changedKeys = (Object.keys(update) as Array<keyof TrayRuntimeStatePayload>).filter(
 		(key) => update[key] !== trayState[key],
 	);
 	Object.assign(trayState, update);
-	if (changed) refreshDesktopTrayMenu();
+	if (changedKeys.some((key) => !TRAY_ICON_ONLY_STATE_KEYS.has(key))) refreshDesktopTrayMenu();
+	if (changedKeys.some((key) => TRAY_ICON_STATE_KEYS.has(key))) syncTrayIcon(false);
 	if (privacyChanged) {
 		for (const listener of Array.from(privacyListeners)) listener();
 	}
@@ -324,6 +353,42 @@ function refreshKdePanelTheme(): void {
 		.catch((error: unknown) => logger.warn('Could not read the KDE panel colours', {error}));
 }
 
+function getTrayVoiceIconRepresentations(): Array<TrayIconRepresentation> {
+	if (process.platform === 'win32') {
+		// Windows builds the tray HICON from the 1x bitmap alone, so draw it at the taskbar's real pixel size.
+		return [{scaleFactor: 1, size: Math.max(16, Math.round(16 * screen.getPrimaryDisplay().scaleFactor))}];
+	}
+	if (process.platform === 'darwin') {
+		return [
+			{scaleFactor: 1, size: 16},
+			{scaleFactor: 2, size: 32},
+		];
+	}
+	return [{scaleFactor: 1, size: 64}];
+}
+
+function isDarkTraySurface(): boolean {
+	if (process.platform === 'win32') return nativeTheme.shouldUseDarkColorsForSystemIntegratedUI;
+	if (process.platform === 'darwin') return nativeTheme.shouldUseDarkColors;
+	return getDarkKdePanel() !== false;
+}
+
+function resolveTrayVoiceIcon(
+	voiceIndicator: TrayVoiceIndicator,
+	appearance: TrayIconAppearance,
+): {key: string; image: Electron.NativeImage} {
+	const tone = resolveTrayVoiceGlyphTone({appearance, darkSurface: isDarkTraySurface()});
+	const representations = getTrayVoiceIconRepresentations();
+	const sizes = representations.map(({scaleFactor, size}) => `${scaleFactor}@${size}`).join(',');
+	const key = `voice:${voiceIndicator}:${tone}:${sizes}`;
+	let image = trayIconCache.get(key);
+	if (!image) {
+		image = createTrayVoiceIcon(voiceIndicator, tone, representations);
+		trayIconCache.set(key, image);
+	}
+	return {key, image};
+}
+
 function resolveTrayIcon(): {key: string; image: Electron.NativeImage} | null {
 	trayBaseIcon ??= createTrayIcon();
 	if (!trayBaseIcon) return null;
@@ -337,6 +402,8 @@ function resolveTrayIcon(): {key: string; image: Electron.NativeImage} | null {
 		darkWindowsTaskbar: nativeTheme.shouldUseDarkColorsForSystemIntegratedUI,
 		darkKdePanel: getDarkKdePanel(),
 	});
+	const voiceIndicator = resolveTrayVoiceIndicator(trayState);
+	if (voiceIndicator !== null) return resolveTrayVoiceIcon(voiceIndicator, appearance);
 	const indicator = trayUnreadBadge !== 0;
 	const key = `${appearance}:${indicator}`;
 	let image = trayIconCache.get(key);
@@ -686,7 +753,7 @@ export function initializeDesktopTray(nextController: DesktopTrayController): vo
 			}
 			refreshDesktopTrayMenu();
 		});
-		if (trayIconFollowsSystemTheme(process.platform, getLinuxDesktop())) {
+		if (process.platform === 'darwin' || trayIconFollowsSystemTheme(process.platform, getLinuxDesktop())) {
 			nativeTheme.on('updated', () => {
 				syncTrayIcon(false);
 				refreshKdePanelTheme();

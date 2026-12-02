@@ -121,6 +121,9 @@ interface TrayRuntimeStateUpdate {
 	voiceChannelLabel?: string | null;
 	selfMute?: boolean;
 	selfDeaf?: boolean;
+	voiceMuted?: boolean;
+	voiceDeafened?: boolean;
+	voiceSpeaking?: boolean;
 	presenceStatus?: TrayPresenceStatus | null;
 	buildInfo?: string | null;
 }

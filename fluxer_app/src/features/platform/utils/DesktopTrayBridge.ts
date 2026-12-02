@@ -15,8 +15,12 @@ import ThemeSettingsState from '@app/features/theme_settings/state/ThemeSettings
 import {getElectronAPI, isDesktop} from '@app/features/ui/utils/NativeUtils';
 import StatusExpiry from '@app/features/user/state/StatusExpiry';
 import UserSettings from '@app/features/user/state/UserSettings';
+import {getEffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiveAudioState';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
-import {selectVoiceEngineV2AppConnectionWithFallback} from '@app/features/voice/engine/v2/VoiceEngineV2AppSelectors';
+import {
+	isVoiceEngineV2AppParticipantSpeaking,
+	selectVoiceEngineV2AppConnectionWithFallback,
+} from '@app/features/voice/engine/v2/VoiceEngineV2AppSelectors';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import {type StatusType, StatusTypes} from '@fluxer/constants/src/StatusConstants';
 import {reaction} from 'mobx';
@@ -63,6 +67,28 @@ function resolveVoiceConnectionProjection(): {connected: boolean; channelId: str
 	});
 }
 
+interface VoiceIndicatorProjection {
+	voiceMuted: boolean;
+	voiceDeafened: boolean;
+	voiceSpeaking: boolean;
+}
+
+const NO_VOICE_INDICATOR: VoiceIndicatorProjection = {voiceMuted: false, voiceDeafened: false, voiceSpeaking: false};
+
+function resolveVoiceIndicatorProjection(connected: boolean): VoiceIndicatorProjection {
+	if (!connected) return NO_VOICE_INDICATOR;
+	const audio = getEffectiveAudioState();
+	const userId = Authentication.currentUserId;
+	const localParticipant = userId
+		? VoiceRuntime.getParticipantByUserIdAndConnectionId(userId, VoiceRuntime.connectionId)
+		: undefined;
+	return {
+		voiceMuted: audio.effectiveMute,
+		voiceDeafened: audio.effectiveDeaf,
+		voiceSpeaking: !audio.effectiveMute && isVoiceEngineV2AppParticipantSpeaking(localParticipant),
+	};
+}
+
 export function initializeDesktopTrayBridge(): (() => void) | null {
 	if (!isDesktop()) return null;
 	const electronApi = getElectronAPI();
@@ -75,6 +101,7 @@ export function initializeDesktopTrayBridge(): (() => void) | null {
 			voiceChannelLabel: resolveVoiceChannelLabel(channelId),
 			selfMute: LocalVoiceState.getSelfMute(),
 			selfDeaf: LocalVoiceState.getSelfDeaf(),
+			...resolveVoiceIndicatorProjection(voiceConnection.connected),
 			presenceStatus: toTrayStatus(resolvePresenceStatus()),
 			hidePersonalInformation: StreamerMode.shouldHidePersonalInformation,
 			customCssOff: ThemeSettingsState.customCssOff,
@@ -97,6 +124,7 @@ export function initializeDesktopTrayBridge(): (() => void) | null {
 				channelId: voiceConnection.channelId,
 				selfMute: LocalVoiceState.getSelfMute(),
 				selfDeaf: LocalVoiceState.getSelfDeaf(),
+				...resolveVoiceIndicatorProjection(voiceConnection.connected),
 				status: resolvePresenceStatus(),
 				hidePersonalInformation: StreamerMode.shouldHidePersonalInformation,
 				customCssOff: ThemeSettingsState.customCssOff,
