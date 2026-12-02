@@ -25,10 +25,6 @@ fi
 
 printf '{"version":"%s"}\n' "$BUILD_VERSION" >"${feed}/latest.json"
 
-# Neither is requested on Windows: spellcheck uses Chromium's own dictionaries and source
-# maps only help debugging. Leaving them out keeps the site well under the Pages limit.
-rm -rf "${site}/desktop/${BUILD_CHANNEL}/modules/fluxer_sourcemaps" "${site}/desktop/${BUILD_CHANNEL}/modules/"fluxer_dict_*
-
 size_kib=$(du -sk "$site" | cut -f1)
 echo "Update site: $((size_kib / 1024)) MiB"
 if ((size_kib > 900 * 1024)); then
