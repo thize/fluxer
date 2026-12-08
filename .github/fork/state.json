@@ -1,7 +1,7 @@
 {
-  "version": "2026.1207.72503",
-  "upstream_version": "2026.1207.62144",
-  "upstream_sha": "bab260d0d79ac9d5a27b381a435944d488986859",
+  "version": "2026.1208.12131",
+  "upstream_version": "2026.1208.3320",
+  "upstream_sha": "943428c9e05c6a184248adc6bfa7c88ce1b96e7f",
   "content_sha": "98f70baf318faa8141413a699fca7798b979a348",
-  "source_sha": "b441ffd52c42bfc6d6447a83d562974c45b5eaf1"
+  "source_sha": "e19eee04f22ffa9baf70450b7a907f0adb1aa02c"
 }
