@@ -2,6 +2,14 @@
 
 import type {KeyCombo} from '@app/features/input/state/InputKeybind';
 import {SHIFT_KEY_DESCRIPTOR} from '@app/features/input/utils/KeyboardUtils';
+import {
+	type ChordModifierFamily,
+	chordModifierFamily,
+	comboChordCodes,
+	displayKeyForChordCode,
+	isRightSideModifierCode,
+	sortChordCodesForDisplay,
+} from '@app/features/input/utils/KeyChord';
 import {isApplePlatform as isMacPlatform} from '@app/features/platform/utils/PlatformHelpers';
 
 import type {I18n, MessageDescriptor} from '@lingui/core';
@@ -131,11 +139,39 @@ function formatBothSidesModifier(i18n: I18n, combo: KeyCombo): Array<string> | n
 	return [i18n._(LEFT_KEY_DESCRIPTOR, {keyName}), i18n._(RIGHT_KEY_DESCRIPTOR, {keyName})];
 }
 
+function formatChordModifier(i18n: I18n, family: ChordModifierFamily): string {
+	switch (family) {
+		case 'ctrl':
+			return isMacPlatform() ? CONTROL_KEY_SYMBOL : i18n._(CTRL_DESCRIPTOR);
+		case 'shift':
+			return isMacPlatform() ? '⇧' : i18n._(SHIFT_KEY_DESCRIPTOR);
+		case 'alt':
+			return isMacPlatform() ? '⌥' : i18n._(ALT_DESCRIPTOR);
+		case 'meta':
+			return isMacPlatform() ? '⌘' : i18n._(WIN_DESCRIPTOR);
+	}
+}
+
+function formatChordParts(i18n: I18n, combo: KeyCombo, codes: ReadonlyArray<string>): Array<string> {
+	return sortChordCodesForDisplay(codes).map((code) => {
+		const family = chordModifierFamily(code);
+		if (family) {
+			const keyName = formatChordModifier(i18n, family);
+			return isRightSideModifierCode(code) ? i18n._(RIGHT_KEY_DESCRIPTOR, {keyName}) : keyName;
+		}
+		const rawKey =
+			code === combo.code && combo.key && !isCodeForDisplayNumpadKey(code) ? combo.key : displayKeyForChordCode(code);
+		return formatPrimaryKeySymbol(i18n, rawKey) || code;
+	});
+}
+
 export function formatKeyCombo(i18n: I18n, combo: KeyCombo): string {
 	return formatKeyComboParts(i18n, combo).join(' + ');
 }
 
 export function formatKeyComboParts(i18n: I18n, combo: KeyCombo): Array<string> {
+	const chordCodes = comboChordCodes(combo);
+	if (chordCodes) return formatChordParts(i18n, combo, chordCodes);
 	const parts: Array<string> = [];
 	if (combo.modifierOnly && combo.bothSides) {
 		const formatted = formatBothSidesModifier(i18n, combo);

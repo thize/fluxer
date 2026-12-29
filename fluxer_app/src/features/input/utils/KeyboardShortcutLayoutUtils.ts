@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {KeyCombo} from '@app/features/input/state/InputKeybind';
+import {chordCodesEqual} from '@app/features/input/utils/KeyChord';
 import {isPrintableShortcutKey} from '@fluxer/desktop_ipc/src/GlobalShortcutKeyNames';
 
 interface KeyboardLayoutMapReader {
@@ -99,6 +100,7 @@ export function keyCombosEqual(a: KeyCombo, b: KeyCombo): boolean {
 		(a.mouseButton ?? null) === (b.mouseButton ?? null) &&
 		!!a.modifierOnly === !!b.modifierOnly &&
 		!!a.bothSides === !!b.bothSides &&
+		chordCodesEqual(a.codes, b.codes) &&
 		(a.gamepadButton ?? null) === (b.gamepadButton ?? null)
 	);
 }

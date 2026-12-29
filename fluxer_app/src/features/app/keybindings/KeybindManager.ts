@@ -71,7 +71,9 @@ import Keybind, {
 import {isAccountKeybindCommand} from '@app/features/input/state/input_keybind/KeybindCommands';
 import {getSuppressedBuiltinActions} from '@app/features/input/state/KeybindResolution';
 import {isGamepadButtonPressed} from '@app/features/input/utils/GamepadButtonUtils';
+import {heldKeyCodes, trackHeldKeyEvent} from '@app/features/input/utils/HeldKeyCodes';
 import {shouldUseKeyboardShortcutsOverlayFallbackFromEvent} from '@app/features/input/utils/KeyboardShortcutLayoutUtils';
+import {chordIsSatisfied} from '@app/features/input/utils/KeyChord';
 import {jsKeyToUiohookKeycode} from '@app/features/input/utils/UiohookKeycodes';
 import type {Message} from '@app/features/messaging/models/MessagingMessage';
 import MessageFocus from '@app/features/messaging/state/MessageFocus';
@@ -155,6 +157,7 @@ function toGlobalShortcutCombo(combo: KeyCombo): GlobalShortcutCombo | null {
 	if (combo.mouseButton != null) result.mouseButton = combo.mouseButton;
 	if (combo.modifierOnly) result.modifierOnly = true;
 	if (combo.modifierOnly && combo.bothSides) result.bothSides = true;
+	if (combo.codes && combo.codes.length > 0) result.codes = [...combo.codes];
 	return result;
 }
 
@@ -173,6 +176,8 @@ function createHoldBindingRuntime(entry: HoldBindingEntry): HoldBindingRuntime {
 		isModifierOnly: Boolean(combo.modifierOnly),
 		ctrlOrMeta: Boolean(combo.ctrlOrMeta),
 		requireBothSides: Boolean(combo.modifierOnly && combo.bothSides),
+		chordCodes: combo.codes && combo.codes.length > 0 ? [...combo.codes] : null,
+		localChordActive: false,
 		modifiers: {
 			ctrl: Boolean(combo.ctrl),
 			alt: Boolean(combo.alt),
@@ -817,6 +822,14 @@ class KeybindManager {
 		const onKeyDown = (event: KeyboardEvent): void => {
 			for (const binding of this.holdBindings) {
 				if (binding.routing !== 'local') continue;
+				if (binding.chordCodes) {
+					trackHeldKeyEvent(event);
+					if (binding.localChordActive || !binding.chordCodes.includes(event.code)) continue;
+					if (!chordIsSatisfied(binding.chordCodes, heldKeyCodes())) continue;
+					binding.localChordActive = true;
+					this.fireHoldHandler(binding, 'press', 'local', binding.sourceId);
+					continue;
+				}
 				if (binding.isModifierOnly) {
 					if (!this.localKeyEventMatchesModifierOnly(binding, event)) continue;
 					if (binding.localPressedCodes.has(event.code)) continue;
@@ -836,6 +849,13 @@ class KeybindManager {
 		const onKeyUp = (event: KeyboardEvent): void => {
 			for (const binding of this.holdBindings) {
 				if (binding.routing !== 'local') continue;
+				if (binding.chordCodes) {
+					trackHeldKeyEvent(event);
+					if (!binding.localChordActive || !binding.chordCodes.includes(event.code)) continue;
+					binding.localChordActive = false;
+					this.fireHoldHandler(binding, 'release', 'local', binding.sourceId);
+					continue;
+				}
 				if (binding.isModifierOnly) {
 					if (!binding.localPressedCodes.has(event.code)) continue;
 					const required = this.requiredModifierKeyCount(binding);
@@ -883,6 +903,10 @@ class KeybindManager {
 				if (binding.routing !== 'local') continue;
 				if (binding.localActiveCode !== null) {
 					binding.localActiveCode = null;
+					this.fireHoldHandler(binding, 'release', 'local', binding.sourceId);
+				}
+				if (binding.localChordActive) {
+					binding.localChordActive = false;
 					this.fireHoldHandler(binding, 'release', 'local', binding.sourceId);
 				}
 				if (binding.localPressedCodes.size > 0) {
@@ -939,6 +963,10 @@ class KeybindManager {
 		for (const binding of this.holdBindings) {
 			if (binding.localActiveCode !== null) {
 				binding.localActiveCode = null;
+				this.fireHoldHandler(binding, 'release', 'local', binding.sourceId);
+			}
+			if (binding.localChordActive) {
+				binding.localChordActive = false;
 				this.fireHoldHandler(binding, 'release', 'local', binding.sourceId);
 			}
 			if (binding.localPressedCodes.size > 0) {
@@ -1098,6 +1126,7 @@ class KeybindManager {
 			alt: Boolean(combo.alt),
 			shift: Boolean(combo.shift),
 			meta: Boolean(combo.meta),
+			codes: combo.codes ?? [],
 		});
 	}
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {KeybindCommand, KeyCombo} from '@app/features/input/state/InputKeybind';
+import {chordSignature, comboChordCodes} from '@app/features/input/utils/KeyChord';
 
 function comboModifierSignature(combo: KeyCombo): string {
 	return [
@@ -15,6 +16,8 @@ function comboModifierSignature(combo: KeyCombo): string {
 }
 
 function comboKeyboardTriggerSignature(combo: KeyCombo): string {
+	const chordCodes = comboChordCodes(combo);
+	if (chordCodes) return `chord:${chordSignature(chordCodes)}`;
 	const trigger = combo.code || combo.key;
 	if (!trigger) return '';
 	return `${trigger}:${combo.key || ''}`;

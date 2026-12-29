@@ -56,6 +56,8 @@ export interface HoldBindingRuntime {
 	isModifierOnly: boolean;
 	ctrlOrMeta: boolean;
 	requireBothSides: boolean;
+	chordCodes: Array<string> | null;
+	localChordActive: boolean;
 	modifiers: {
 		ctrl: boolean;
 		alt: boolean;

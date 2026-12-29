@@ -6,7 +6,6 @@ import {
 	beginGlobalKeyCapture,
 	beginShortcutCapture,
 	globalKeyEventToCombo,
-	isModifierKeyCode,
 	modifierStateToCombo,
 	shortcutCaptureKeyToCombo,
 	shortcutCaptureMouseToCombo,
@@ -14,9 +13,11 @@ import {
 import GlobalShortcuts, {getGlobalShortcutsApi} from '@app/features/input/state/GlobalShortcuts';
 import type {KeybindCommand, KeyCombo} from '@app/features/input/state/InputKeybind';
 import {isGamepadButtonPressed} from '@app/features/input/utils/GamepadButtonUtils';
-import {combosLooseEqual, isKeybindModifierKey} from '@app/features/input/utils/KeybindComboUtils';
+import {combosLooseEqual} from '@app/features/input/utils/KeybindComboUtils';
 import {formatKeyCombo} from '@app/features/input/utils/KeybindUtils';
 import {isKeyboardActivationKey} from '@app/features/input/utils/KeyboardUtils';
+import {buildChordCombo, MAX_CHORD_CODES} from '@app/features/input/utils/KeyChord';
+import {isApplePlatform} from '@app/features/platform/utils/PlatformHelpers';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {Button} from '@app/features/ui/button/Button';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
@@ -57,12 +58,6 @@ interface KeybindRecorderProps {
 	'data-flx'?: string;
 }
 
-const MODIFIER_BOTH_SIDES_PAIRS: ReadonlyArray<readonly [string, string]> = [
-	['ShiftLeft', 'ShiftRight'],
-	['ControlLeft', 'ControlRight'],
-	['AltLeft', 'AltRight'],
-	['MetaLeft', 'MetaRight'],
-];
 const RECORDABLE_MOUSE_BUTTONS = new Set([0, 1, 2, 3, 4]);
 const CAPTURE_ONLY_MOUSE_BUTTONS = new Set([1, 3, 4]);
 const HOOK_BACKENDS = new Set(['windows', 'macos', 'x11', 'evdev']);
@@ -72,35 +67,10 @@ const normalizeKeyForCombo = (key: string): string => {
 	return key;
 };
 
-const reconstructModifiersFromPhysicallyHeldKeys = (
-	heldCodes: ReadonlySet<string>,
-): Pick<KeyCombo, 'ctrlOrMeta' | 'ctrl' | 'alt' | 'shift' | 'meta'> =>
-	modifierStateToCombo({
-		ctrlKey: heldCodes.has('ControlLeft') || heldCodes.has('ControlRight'),
-		altKey: heldCodes.has('AltLeft') || heldCodes.has('AltRight'),
-		shiftKey: heldCodes.has('ShiftLeft') || heldCodes.has('ShiftRight'),
-		metaKey: heldCodes.has('MetaLeft') || heldCodes.has('MetaRight'),
-	});
-const mergeModifiers = (
-	a: Pick<KeyCombo, 'ctrlOrMeta' | 'ctrl' | 'alt' | 'shift' | 'meta'>,
-	b: Pick<KeyCombo, 'ctrlOrMeta' | 'ctrl' | 'alt' | 'shift' | 'meta'>,
-): Pick<KeyCombo, 'ctrlOrMeta' | 'ctrl' | 'alt' | 'shift' | 'meta'> => ({
-	ctrlOrMeta: a.ctrlOrMeta || b.ctrlOrMeta || undefined,
-	ctrl: a.ctrl || b.ctrl || undefined,
-	alt: a.alt || b.alt || undefined,
-	shift: a.shift || b.shift || undefined,
-	meta: a.meta || b.meta || undefined,
-});
 const keyboardEventToCombo = (event: KeyboardEvent): KeyCombo => ({
 	key: normalizeKeyForCombo(event.key),
 	code: event.code,
 	...modifierStateToCombo(event),
-});
-const modifierOnlyCombo = (event: KeyboardEvent): KeyCombo => ({
-	key: normalizeKeyForCombo(event.key),
-	code: event.code,
-	...modifierStateToCombo(event),
-	modifierOnly: true,
 });
 
 function canCaptureFromHook(api: GlobalShortcutsApi): boolean {
@@ -164,10 +134,9 @@ const KeybindEditorPopout: React.FC<KeybindEditorPopoutProps> = ({
 	useEffect(() => {
 		if (!recording) return;
 		let committed = false;
-		let sawNonModifier = false;
-		let lastModifierCombo: KeyCombo | null = null;
-		const heldModifierCodes = new Set<string>();
-		const seenModifierCodes = new Set<string>();
+		const chordOrder: Array<string> = [];
+		const heldChordCodes = new Set<string>();
+		const chordKeys = new Map<string, string>();
 		const commit = (combo: KeyCombo) => {
 			if (committed) return;
 			committed = true;
@@ -179,8 +148,22 @@ const KeybindEditorPopout: React.FC<KeybindEditorPopoutProps> = ({
 			onSaveRef.current(savedCombo);
 			finishRecording(savedCombo);
 		};
+		const chordCombo = (): KeyCombo => buildChordCombo(chordOrder, chordKeys, isApplePlatform());
+		const pressChordCode = (code: string, key: string | null) => {
+			if (committed) return;
+			heldChordCodes.add(code);
+			if (key && (key.length === 1 || !chordKeys.has(code))) chordKeys.set(code, key);
+			if (!chordOrder.includes(code) && chordOrder.length < MAX_CHORD_CODES) chordOrder.push(code);
+			setPreviewCombo(chordCombo());
+		};
+		const releaseChordCode = (code: string) => {
+			if (committed) return;
+			if (!heldChordCodes.delete(code)) return;
+			if (heldChordCodes.size > 0 || chordOrder.length === 0) return;
+			commit(chordCombo());
+		};
 		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
+			if (event.key === 'Escape' && heldChordCodes.size === 0) {
 				event.preventDefault();
 				event.stopPropagation();
 				cancelRecording();
@@ -188,80 +171,31 @@ const KeybindEditorPopout: React.FC<KeybindEditorPopoutProps> = ({
 			}
 			event.preventDefault();
 			event.stopPropagation();
-			if (isKeybindModifierKey(event.key)) {
-				heldModifierCodes.add(event.code);
-				seenModifierCodes.add(event.code);
+			if (event.repeat) return;
+			if (!event.code) {
 				const combo = keyboardEventToCombo(event);
-				lastModifierCombo = {...combo, modifierOnly: true};
-				setPreviewCombo(combo);
+				if (combo.key) commit(combo);
 				return;
 			}
-			const baseCombo = keyboardEventToCombo(event);
-			const combo: KeyCombo = {
-				...baseCombo,
-				...mergeModifiers(baseCombo, reconstructModifiersFromPhysicallyHeldKeys(heldModifierCodes)),
-			};
-			setPreviewCombo(combo);
-			if (!combo.key && !combo.code) return;
-			sawNonModifier = true;
-			commit(combo);
-		};
-		const commitModifierRelease = (combo: KeyCombo) => {
-			if (!combo.key && !combo.code) return;
-			const modifierFlagCount =
-				(combo.shift ? 1 : 0) +
-				(combo.ctrl ? 1 : 0) +
-				(combo.alt ? 1 : 0) +
-				(combo.meta ? 1 : 0) +
-				(combo.ctrlOrMeta ? 1 : 0);
-			if (modifierFlagCount === 1) {
-				for (const [leftCode, rightCode] of MODIFIER_BOTH_SIDES_PAIRS) {
-					if (seenModifierCodes.has(leftCode) && seenModifierCodes.has(rightCode)) {
-						commit({...combo, code: leftCode, bothSides: true});
-						return;
-					}
-				}
-			}
-			commit(combo);
+			pressChordCode(event.code, normalizeKeyForCombo(event.key));
 		};
 		const handleKeyUp = (event: KeyboardEvent) => {
-			if (!isKeybindModifierKey(event.key)) return;
-			if (sawNonModifier) return;
-			heldModifierCodes.delete(event.code);
-			if (heldModifierCodes.size > 0) return;
-			commitModifierRelease(lastModifierCombo ?? modifierOnlyCombo(event));
+			if (!event.code) return;
+			releaseChordCode(event.code);
 		};
 		const handleGlobalKey = (type: 'keydown' | 'keyup', baseCombo: KeyCombo) => {
 			if (committed) return;
-			const comboCode = baseCombo.code ?? baseCombo.key;
-			const isModifier = isModifierKeyCode(baseCombo.code);
+			const code = baseCombo.code;
+			if (!code) return;
 			if (type === 'keydown') {
-				if (baseCombo.key === 'Escape') {
+				if (baseCombo.key === 'Escape' && heldChordCodes.size === 0) {
 					cancelRecording();
 					return;
 				}
-				if (isModifier) {
-					heldModifierCodes.add(comboCode);
-					seenModifierCodes.add(comboCode);
-					lastModifierCombo = {...baseCombo, modifierOnly: true};
-					setPreviewCombo(baseCombo);
-					return;
-				}
-				const combo: KeyCombo = {
-					...baseCombo,
-					...mergeModifiers(baseCombo, reconstructModifiersFromPhysicallyHeldKeys(heldModifierCodes)),
-				};
-				setPreviewCombo(combo);
-				if (!combo.key && !combo.code) return;
-				sawNonModifier = true;
-				commit(combo);
+				pressChordCode(code, baseCombo.key || null);
 				return;
 			}
-			if (!isModifier) return;
-			if (sawNonModifier) return;
-			heldModifierCodes.delete(comboCode);
-			if (heldModifierCodes.size > 0) return;
-			commitModifierRelease(lastModifierCombo ?? {...baseCombo, modifierOnly: true});
+			releaseChordCode(code);
 		};
 		const handleGlobalKeyEvent = (event: GlobalKeyEvent) => {
 			const baseCombo = globalKeyEventToCombo(event);
@@ -274,7 +208,6 @@ const KeybindEditorPopout: React.FC<KeybindEditorPopoutProps> = ({
 				if (GlobalShortcuts.status?.supportsMouseButtons !== true) return;
 				const combo = shortcutCaptureMouseToCombo(event);
 				if (!combo) return;
-				sawNonModifier = true;
 				commit(combo);
 				return;
 			}
@@ -286,7 +219,6 @@ const KeybindEditorPopout: React.FC<KeybindEditorPopoutProps> = ({
 			if (!RECORDABLE_MOUSE_BUTTONS.has(event.button)) return;
 			event.preventDefault();
 			event.stopPropagation();
-			sawNonModifier = true;
 			commit({
 				key: '',
 				mouseButton: event.button,

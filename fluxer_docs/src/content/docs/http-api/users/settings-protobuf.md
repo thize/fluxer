@@ -758,6 +758,7 @@ The key, modifiers and buttons that trigger a keybind.
 | both_sides | bool | Whether either side of a paired modifier works |
 | mouse_button? | uint32 | Mouse button number |
 | gamepad_button? | uint32 | Gamepad button number |
+| codes | repeated string | Physical key codes held together for the keybind, with side (for example ControlLeft, AltRight). When set, clients match the whole chord instead of the single key and modifier flags. |
 
 ## Chat input settings object
 

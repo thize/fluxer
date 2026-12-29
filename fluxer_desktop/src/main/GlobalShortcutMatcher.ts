@@ -19,7 +19,8 @@ interface ShortcutModifiers {
 type ShortcutTrigger =
 	| {kind: 'key'; layoutKey: string | null; code: string | null}
 	| {kind: 'mouse'; button: number}
-	| {kind: 'modifier-only'; modifiers: Array<ModifierKind>; bothSides: boolean};
+	| {kind: 'modifier-only'; modifiers: Array<ModifierKind>; bothSides: boolean}
+	| {kind: 'chord'; codes: Array<string>};
 
 export interface ShortcutBinding {
 	sourceId: string;
@@ -38,6 +39,7 @@ export interface ShortcutComboInput {
 	mouseButton?: number;
 	modifierOnly?: boolean;
 	bothSides?: boolean;
+	codes?: ReadonlyArray<string>;
 }
 
 export interface HookKeyEvent {
@@ -75,7 +77,11 @@ export const ShortcutPressPolicy = Object.freeze({
 
 type ShortcutPressPolicy = (typeof ShortcutPressPolicy)[keyof typeof ShortcutPressPolicy];
 
-type PressRecord = {kind: 'key'; rawKeycode: number} | {kind: 'mouse'; button: number} | {kind: 'modifier-only'};
+type PressRecord =
+	| {kind: 'key'; rawKeycode: number}
+	| {kind: 'mouse'; button: number}
+	| {kind: 'modifier-only'}
+	| {kind: 'chord'};
 
 const MODIFIER_ORDER: ReadonlyArray<ModifierKind> = ['ctrl', 'alt', 'shift', 'meta'];
 const SINGLE_CHARACTER_KEY = /^[A-Z0-9]$/;
@@ -84,6 +90,9 @@ export function bindingFromCombo(sourceId: string, action: string, combo: Shortc
 	const modifiers = {ctrl: combo.ctrl, alt: combo.alt, shift: combo.shift, meta: combo.meta};
 	if (combo.mouseButton !== undefined) {
 		return {sourceId, action, trigger: {kind: 'mouse', button: combo.mouseButton}, modifiers};
+	}
+	if (combo.codes && combo.codes.length > 0) {
+		return {sourceId, action, trigger: {kind: 'chord', codes: [...combo.codes]}, modifiers};
 	}
 	const code = combo.code ?? usLayoutKeyToDomCode(combo.key);
 	if (combo.modifierOnly) {
@@ -126,6 +135,10 @@ function heldModifierCode(event: HookKeyEvent): string | null {
 	return modifierKindForCode(identity) !== null ? identity : null;
 }
 
+function chordCodeForEvent(event: HookKeyEvent): string | null {
+	return heldModifierCode(event) ?? event.code;
+}
+
 function modifierFlag(kind: ModifierKind, event: HookKeyEvent | HookMouseEvent): boolean {
 	switch (kind) {
 		case 'ctrl':
@@ -144,6 +157,7 @@ export class GlobalShortcutMatcher {
 	private readonly signatures = new Map<string, string>();
 	private readonly pressed = new Map<string, PressRecord>();
 	private readonly heldModifierCodes = new Set<string>();
+	private readonly heldKeyCodes = new Set<string>();
 
 	hasBindings(): boolean {
 		return this.bindings.size > 0;
@@ -177,6 +191,8 @@ export class GlobalShortcutMatcher {
 		if (event.type !== 'keydown') {
 			if (heldCode !== null) {
 				this.heldModifierCodes.delete(heldCode);
+			} else if (event.code !== null) {
+				this.heldKeyCodes.delete(event.code);
 			}
 			const transitions: Array<ShortcutTransition> = [];
 			for (const [sourceId, record] of [...this.pressed]) {
@@ -189,13 +205,15 @@ export class GlobalShortcutMatcher {
 					transitions.push({sourceId, action: binding.action, phase: 'release'});
 				}
 			}
-			transitions.push(...this.releaseUnsatisfiedModifierOnly());
+			transitions.push(...this.releaseUnsatisfiedModifierOnly(), ...this.releaseUnsatisfiedChords());
 			return transitions;
 		}
-		const transitions = this.releaseUnsatisfiedModifierOnly();
+		const transitions = [...this.releaseUnsatisfiedModifierOnly(), ...this.releaseUnsatisfiedChords()];
 		const modifierOnlyBefore = this.satisfiedModifierOnlyBindings();
 		if (heldCode !== null) {
 			this.heldModifierCodes.add(heldCode);
+		} else if (event.code !== null) {
+			this.heldKeyCodes.add(event.code);
 		}
 		if (pressPolicy === ShortcutPressPolicy.RELEASE_ONLY) {
 			return transitions;
@@ -205,6 +223,15 @@ export class GlobalShortcutMatcher {
 				continue;
 			}
 			const {trigger} = binding;
+			if (trigger.kind === 'chord') {
+				const code = chordCodeForEvent(event);
+				if (code === null || !trigger.codes.includes(code) || !this.isChordSatisfied(trigger.codes)) {
+					continue;
+				}
+				this.pressed.set(binding.sourceId, {kind: 'chord'});
+				transitions.push({sourceId: binding.sourceId, action: binding.action, phase: 'press'});
+				continue;
+			}
 			if (trigger.kind === 'modifier-only') {
 				if (modifierOnlyBefore.has(binding.sourceId) || !this.isModifierOnlySatisfied(trigger)) {
 					continue;
@@ -227,7 +254,7 @@ export class GlobalShortcutMatcher {
 
 	handleMouse(event: HookMouseEvent, pressPolicy: ShortcutPressPolicy): Array<ShortcutTransition> {
 		this.reconcileModifierFlags(event, null);
-		const transitions = this.releaseUnsatisfiedModifierOnly();
+		const transitions = [...this.releaseUnsatisfiedModifierOnly(), ...this.releaseUnsatisfiedChords()];
 		if (event.type === 'mouseup') {
 			for (const [sourceId, record] of [...this.pressed]) {
 				if (record.kind !== 'mouse' || record.button !== event.button) {
@@ -266,6 +293,7 @@ export class GlobalShortcutMatcher {
 		}
 		this.pressed.clear();
 		this.heldModifierCodes.clear();
+		this.heldKeyCodes.clear();
 		return transitions;
 	}
 
@@ -308,5 +336,29 @@ export class GlobalShortcutMatcher {
 			const rightHeld = this.heldModifierCodes.has(right);
 			return trigger.bothSides ? leftHeld && rightHeld : leftHeld || rightHeld;
 		});
+	}
+
+	private isChordHeld(codes: ReadonlyArray<string>): boolean {
+		return codes.every((code) => this.heldModifierCodes.has(code) || this.heldKeyCodes.has(code));
+	}
+
+	private isChordSatisfied(codes: ReadonlyArray<string>): boolean {
+		if (!this.isChordHeld(codes)) return false;
+		for (const code of this.heldModifierCodes) {
+			if (!codes.includes(code)) return false;
+		}
+		return true;
+	}
+
+	private releaseUnsatisfiedChords(): Array<ShortcutTransition> {
+		const transitions: Array<ShortcutTransition> = [];
+		for (const [sourceId, record] of [...this.pressed]) {
+			if (record.kind !== 'chord') continue;
+			const binding = this.bindings.get(sourceId);
+			if (binding?.trigger.kind === 'chord' && this.isChordHeld(binding.trigger.codes)) continue;
+			this.pressed.delete(sourceId);
+			if (binding) transitions.push({sourceId, action: binding.action, phase: 'release'});
+		}
+		return transitions;
 	}
 }

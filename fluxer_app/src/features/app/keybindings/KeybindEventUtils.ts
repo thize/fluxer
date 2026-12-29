@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {KeybindConfig, KeyCombo} from '@app/features/input/state/InputKeybind';
+import {heldKeyCodes, trackHeldKeyEvent} from '@app/features/input/utils/HeldKeyCodes';
+import {chordIsSatisfied, comboChordCodes} from '@app/features/input/utils/KeyChord';
 import {shouldPreferLayoutKey} from '@fluxer/desktop_ipc/src/GlobalShortcutKeyNames';
 
 export type KeyboardShortcutEvent = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> &
@@ -50,6 +52,8 @@ export const keyboardEventTriggerMatchesCombo = (
 	event: KeyboardShortcutEvent,
 	options: {isMacOS?: boolean} = {},
 ): boolean => {
+	const chordCodes = comboChordCodes(combo);
+	if (chordCodes) return !!event.code && chordCodes.includes(event.code);
 	if (combo.modifierOnly) return keyboardEventIsComboModifierKey(combo, event, options.isMacOS ?? false);
 	const expectedLayoutKey = combo.key || combo.code;
 	if (shouldPreferLayoutKey(combo) && expectedLayoutKey) {
@@ -73,6 +77,11 @@ export const keyboardEventMatchesCombo = (
 	event: KeyboardShortcutEvent,
 	options: {isMacOS?: boolean} = {},
 ): boolean => {
+	const chordCodes = comboChordCodes(combo);
+	if (chordCodes) {
+		trackHeldKeyEvent(event);
+		return !!event.code && chordCodes.includes(event.code) && chordIsSatisfied(chordCodes, heldKeyCodes());
+	}
 	if (combo.bothSides || !hasTriggerKey(combo)) return false;
 	const isMacOS = options.isMacOS ?? false;
 	const expectsCtrl = Boolean(combo.ctrl || (combo.ctrlOrMeta && !isMacOS));
@@ -105,6 +114,7 @@ export const keyboardEventReleasesComboModifier = (
 	event: KeyboardShortcutEvent,
 	options: {isMacOS?: boolean} = {},
 ): boolean => {
+	if (comboChordCodes(combo)) return false;
 	if (combo.modifierOnly || !hasTriggerKey(combo)) return false;
 	return keyboardEventIsComboModifierKey(combo, event, options.isMacOS ?? false);
 };

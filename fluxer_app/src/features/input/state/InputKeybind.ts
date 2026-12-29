@@ -165,6 +165,7 @@ export interface KeyCombo {
 	modifierOnly?: boolean;
 	bothSides?: boolean;
 	gamepadButton?: number;
+	codes?: Array<string>;
 }
 
 export type KeybindSection =

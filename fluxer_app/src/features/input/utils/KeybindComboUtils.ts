@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {KeyCombo} from '@app/features/input/state/InputKeybind';
+import {chordCodesEqual} from '@app/features/input/utils/KeyChord';
 
 export function isKeybindModifierKey(key: string | undefined | null): boolean {
 	if (!key) return false;
@@ -21,5 +22,6 @@ export function combosLooseEqual(a: KeyCombo | null | undefined, b: KeyCombo | n
 	if (!!a.bothSides !== !!b.bothSides) return false;
 	if ((a.mouseButton ?? null) !== (b.mouseButton ?? null)) return false;
 	if ((a.gamepadButton ?? null) !== (b.gamepadButton ?? null)) return false;
+	if (!chordCodesEqual(a.codes, b.codes)) return false;
 	return true;
 }

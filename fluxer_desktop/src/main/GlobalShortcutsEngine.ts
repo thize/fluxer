@@ -119,6 +119,7 @@ const MAX_SOURCE_ID_LENGTH = 200;
 const MAX_ACTION_LENGTH = 100;
 const MAX_KEY_LENGTH = 64;
 const MAX_MOUSE_BUTTON = 31;
+const MAX_CHORD_CODES = 6;
 const INPUT_DEVICE_REPROBE_DELAY_MS = 500;
 const GLOBAL_SHORTCUT_CAPTURE_TIMEOUT_MS = 60000;
 
@@ -152,6 +153,16 @@ function sanitizeGlobalShortcutCombo(value: unknown): GlobalShortcutCombo | null
 	}
 	if (value.modifierOnly === true) combo.modifierOnly = true;
 	if (value.bothSides === true) combo.bothSides = true;
+	if (value.codes !== undefined) {
+		if (!Array.isArray(value.codes) || value.codes.length === 0 || value.codes.length > MAX_CHORD_CODES) return null;
+		const codes: Array<string> = [];
+		for (const entry of value.codes) {
+			const code = sanitizeBoundedString(entry, MAX_KEY_LENGTH);
+			if (code === null) return null;
+			codes.push(code);
+		}
+		combo.codes = codes;
+	}
 	return combo;
 }
 

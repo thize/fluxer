@@ -358,6 +358,7 @@ export interface GlobalShortcutCombo {
 	mouseButton?: number;
 	modifierOnly?: boolean;
 	bothSides?: boolean;
+	codes?: Array<string>;
 }
 
 export interface GlobalShortcutBinding {

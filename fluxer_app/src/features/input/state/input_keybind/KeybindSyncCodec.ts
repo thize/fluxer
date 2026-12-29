@@ -42,6 +42,7 @@ const toSyncedKeyCombo = (combo: KeyCombo): SyncedKeybindComboInit => ({
 	bothSides: !!combo.bothSides,
 	mouseButton: combo.mouseButton,
 	gamepadButton: combo.gamepadButton,
+	codes: combo.codes ? [...combo.codes] : [],
 });
 
 const fromSyncedKeyCombo = (combo: SyncedKeybindCombo | undefined): KeyCombo => {
@@ -60,6 +61,7 @@ const fromSyncedKeyCombo = (combo: SyncedKeybindCombo | undefined): KeyCombo => 
 		bothSides: combo.bothSides || undefined,
 		mouseButton: combo.mouseButton,
 		gamepadButton: combo.gamepadButton,
+		codes: combo.codes.length > 0 ? [...combo.codes] : undefined,
 	};
 };
 
